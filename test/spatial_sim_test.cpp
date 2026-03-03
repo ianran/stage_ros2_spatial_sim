@@ -35,7 +35,7 @@ TEST(SpatialField, TestGetGrid)
 {
     ConstantField field(4.0);
 
-    nav_msgs::msg::OccupancyGrid grid = field.get_grid(-10.0, 10.0, -10.0, 10.0, 1.0);
+    nav_msgs::msg::OccupancyGrid grid = field.get_grid(-10.0, 10.0, -10.0, 10.0, 1.0, rclcpp::Time(0, 0));
 
     ASSERT_EQ(20, grid.info.width);
     ASSERT_EQ(20, grid.info.height);

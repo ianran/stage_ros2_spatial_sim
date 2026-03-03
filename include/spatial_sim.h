@@ -32,7 +32,7 @@ public:
     // A function that returns the value of the field at a given location and time
     virtual double get_value(nav_msgs::msg::Odometry pose) = 0;
 
-    nav_msgs::msg::OccupancyGrid get_grid(double x_min, double x_max, double y_min, double y_max, double resolution);
+    nav_msgs::msg::OccupancyGrid get_grid(double x_min, double x_max, double y_min, double y_max, double resolution, rclcpp::Time timestamp);
 
 
 };

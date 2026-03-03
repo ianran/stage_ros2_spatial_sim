@@ -57,6 +57,12 @@
 #include "tf2_geometry_msgs/tf2_geometry_msgs.hpp"
 #include "tf2_ros/transform_broadcaster.h"
 
+
+// spatial_sim
+#include "spatial_sim.h"
+#include "spatial_msgs/msg/sensor_field.hpp"
+
+
 #define USAGE "stageros WARNING: word file not specified. Usage: stageros <worldfile>"
 #define IMAGE "image"
 #define DEPTH "depth"
@@ -64,6 +70,8 @@
 //#define ODOM "odom"
 #define BASE_SCAN "scan"  //"base_scan"
 #define BASE_POSE_GROUND_TRUTH "base_pose_ground_truth"
+#define SENSOR_FIELD "o2"
+#define SENSOR_FIELD_GRID "o2_grid"
 #define CMD_VEL "cmd_vel"
 
 // helper functions
@@ -109,6 +117,9 @@ private:
     std::vector<Stg::ModelRanger *> lasermodels;
     std::vector<Stg::ModelPosition *> positionmodels;
 
+    SpatialField *spatial_field; // The spatial field that we will publish
+    rclcpp::Publisher<nav_msgs::msg::OccupancyGrid>::SharedPtr spatial_field_grid_pub; // Publisher for the spatial field grid
+
     //a structure representing a robot inthe simulator
     struct StageRobot
     {
@@ -120,6 +131,8 @@ private:
         //ros publishers
         rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr odom_pub; //one odom
         rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr ground_truth_pub; //one ground truth
+
+        rclcpp::Publisher<spatial_msgs::msg::SensorField>::SharedPtr sensor_field_pub;
 
         std::vector<rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr> image_pubs; //multiple images
         std::vector<rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr> depth_pubs; //multiple depths
@@ -370,6 +383,38 @@ StageNode::StageNode(int argc, char** argv, bool gui, const char* fname, bool us
     if(!localn->get_parameter("is_depth_canonical", isDepthCanonical))
         isDepthCanonical = true;
 
+
+    // init the spatial field parameters
+    this->n_->declare_parameter<std::string>("field_type", "sinusoidal");
+    this->n_->declare_parameter<double>("A", 4.0);
+    this->n_->declare_parameter<double>("f", 0.05);
+    this->n_->declare_parameter<double>("c", 8.0);
+    this->n_->declare_parameter<double>("f_t", 0.02);
+
+    double A = this->n_->get_parameter("A").as_double();
+    std::string field_type = this->n_->get_parameter("field_type").as_string();
+    if (field_type == "constant") {
+        this->spatial_field = new ConstantField(A);
+    } else if (field_type == "sinusoidal") {
+        double f = this->n_->get_parameter("f").as_double();
+        double c = this->n_->get_parameter("c").as_double();
+        this->spatial_field = new SinusoidalField(A, f, c);
+    } else if (field_type == "temporal_sinusoidal")
+    {
+        double f_time = this->n_->get_parameter("f_t").as_double();
+        double f = this->n_->get_parameter("f").as_double();
+        double c = this->n_->get_parameter("c").as_double();
+        this->spatial_field = new SinusoidalTemporalField(A, f, A, f_time, c);
+    } else {
+        RCLCPP_WARN(this->n_->get_logger(), "Unknown field type \"%s\". Defaulting to sinusoidal.", this->n_->get_parameter("field_type").as_string().c_str());
+        
+        double f = this->n_->get_parameter("f").as_double();
+        double c = this->n_->get_parameter("c").as_double();
+        this->spatial_field = new SinusoidalField(A, f, c);
+    }
+
+    spatial_field_grid_pub = this->n_->create_publisher<nav_msgs::msg::OccupancyGrid>(SENSOR_FIELD_GRID, 1);
+
     // We'll check the existence of the world file, because libstage doesn't
     // expose its failure to open it.  Could go further with checks (e.g., is
     // it readable by this user).
@@ -431,11 +476,11 @@ StageNode::SubscribeModels()
         new_robot->positionmodel = this->positionmodels[r];
         new_robot->positionmodel->Subscribe();
 
-	RCLCPP_INFO(this->n_->get_logger(), "Subscribed to Stage position model \"%s\"", this->positionmodels[r]->Token() ); 
+	    RCLCPP_INFO(this->n_->get_logger(), "Subscribed to Stage position model \"%s\"", this->positionmodels[r]->Token() ); 
 		      
         for (size_t s = 0; s < this->lasermodels.size(); s++)
         {
-	  if (this->lasermodels[s] and this->lasermodels[s]->Parent() == new_robot->positionmodel)
+	    if (this->lasermodels[s] and this->lasermodels[s]->Parent() == new_robot->positionmodel)
             {
                 new_robot->lasermodels.push_back(this->lasermodels[s]);
                 this->lasermodels[s]->Subscribe();
@@ -462,6 +507,8 @@ StageNode::SubscribeModels()
 
         new_robot->odom_pub = n_->create_publisher<nav_msgs::msg::Odometry>(mapName(odom_topic.c_str(), r, static_cast<Stg::Model*>(new_robot->positionmodel)), 1);
         new_robot->ground_truth_pub = n_->create_publisher<nav_msgs::msg::Odometry>(mapName(BASE_POSE_GROUND_TRUTH, r, static_cast<Stg::Model*>(new_robot->positionmodel)), 1);
+        new_robot->sensor_field_pub = n_->create_publisher<spatial_msgs::msg::SensorField>(mapName(SENSOR_FIELD, r, static_cast<Stg::Model*>(new_robot->positionmodel)), 10);
+        
         new_robot->cmdvel_sub = n_->create_subscription<geometry_msgs::msg::Twist>(mapName(CMD_VEL, r, static_cast<Stg::Model*>(new_robot->positionmodel)), 1, [this, r](const geometry_msgs::msg::Twist::SharedPtr msg) {this->cmdvelReceived(r, msg);});
 
         for (size_t s = 0;  s < new_robot->lasermodels.size(); ++s)
@@ -514,11 +561,11 @@ StageNode::UpdateWorld()
 void
 StageNode::WorldCallback()
 {
-  if( ! rclcpp::ok() ) {
-    RCLCPP_INFO(this->n_->get_logger(), "rclcpp::ok() is false. Quitting." );
-    this->world->QuitAll();
-    return;
-  }
+    if( ! rclcpp::ok() ) {
+        RCLCPP_INFO(this->n_->get_logger(), "rclcpp::ok() is false. Quitting." );
+        this->world->QuitAll();
+        return;
+    }
   
     boost::mutex::scoped_lock lock(msg_lock);
 
@@ -675,6 +722,16 @@ StageNode::WorldCallback()
         ground_truth_msg.header.stamp = sim_time;
 
         robotmodel->ground_truth_pub->publish(ground_truth_msg);
+
+
+        // Publish sensor field value at the robot's position
+        spatial_msgs::msg::SensorField sensor_msg;
+        sensor_msg.v = spatial_field->get_value(ground_truth_msg);
+        sensor_msg.header.frame_id = mapName(BASE_POSE_GROUND_TRUTH, r, static_cast<Stg::Model*>(robotmodel->positionmodel));
+        sensor_msg.header.stamp = sim_time;
+        robotmodel->sensor_field_pub->publish(sensor_msg);
+
+
 
         //cameras
         for (size_t s = 0; s < robotmodel->cameramodels.size(); ++s)
@@ -842,6 +899,9 @@ StageNode::WorldCallback()
 
         }
     }
+
+    spatial_field_grid_pub->publish(spatial_field->get_grid(-73.5, 73.5, -36, 36, 1.0, sim_time));
+
 
     this->base_last_globalpos_time = this->sim_time;
     rosgraph_msgs::msg::Clock clock_msg;

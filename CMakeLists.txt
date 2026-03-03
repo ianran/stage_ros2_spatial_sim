@@ -13,12 +13,12 @@ find_package(rclcpp REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
 find_package(sensor_msgs REQUIRED)
-find_package(sensor_msgs REQUIRED)
 find_package(std_srvs REQUIRED)
 find_package(tf2 REQUIRED)
 find_package(tf2_geometry_msgs REQUIRED)
 find_package(tf2_ros REQUIRED)
 find_package(std_msgs REQUIRED)
+find_package(spatial_msgs REQUIRED)
 find_package(stage REQUIRED)
 
 find_package(Boost REQUIRED COMPONENTS system thread)
@@ -76,6 +76,7 @@ ament_target_dependencies(stageros_spatial_field
   sensor_msgs
   nav_msgs
   std_srvs
+  spatial_msgs
   tf2
   tf2_geometry_msgs
   tf2_ros
@@ -102,6 +103,7 @@ if(BUILD_TESTING)
     rclcpp
     std_msgs
     sensor_msgs
+    spatial_msgs
     nav_msgs
   )
 

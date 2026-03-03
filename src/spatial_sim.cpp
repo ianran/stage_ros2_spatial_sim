@@ -41,9 +41,11 @@ SpatialField::~SpatialField(){}
 // @param resolution: distance between adjacent grid points
 //
 // @return: a GridCells message containing the grid points
-nav_msgs::msg::OccupancyGrid SpatialField::get_grid(double x_min, double x_max, double y_min, double y_max, double resolution)
+nav_msgs::msg::OccupancyGrid SpatialField::get_grid(double x_min, double x_max, double y_min, double y_max, double resolution, rclcpp::Time timestamp)
 {
     nav_msgs::msg::OccupancyGrid grid;
+    grid.header.stamp = timestamp;
+    grid.header.frame_id = "map"; // You can change this to the appropriate frame for your application
     grid.info.resolution = resolution;
     grid.info.width = static_cast<uint32_t>(x_max - x_min);
     grid.info.height = static_cast<uint32_t>(y_max - y_min);
@@ -67,6 +69,7 @@ nav_msgs::msg::OccupancyGrid SpatialField::get_grid(double x_min, double x_max, 
             pose.pose.pose.position.x = x_min + x * resolution;
             pose.pose.pose.position.y = y_min + y * resolution;
             pose.pose.pose.position.z = 0.0;
+            pose.header.stamp = timestamp;
 
             double value = get_value(pose);
 
@@ -118,5 +121,7 @@ double SinusoidalTemporalField::get_value(nav_msgs::msg::Odometry pose)
     double y = pose.pose.pose.position.y;
     double t = pose.header.stamp.sec + pose.header.stamp.nanosec * 1e-9;
     
-    return m_c + m_A * sin(m_f * x * 2 * M_PI) * sin(m_f * y * 2 * M_PI) + m_temporal_A * sin(m_temporal_f * t * 2 * M_PI);
+    return m_c + m_A * 
+            sin(m_f * x * 2 * M_PI + m_temporal_f * t * 2 * M_PI) * 
+            sin(m_f * y * 2 * M_PI + m_temporal_f * t * 2 * M_PI);
 }

@@ -42,6 +42,8 @@
   <exec_depend>tf2</exec_depend>
   <exec_depend>odom_to_tf_ros2</exec_depend>
 
+  <depend>spatial_msgs</depend>
+
   <test_depend>ament_cmake_gtest</test_depend>
 
   <export>
